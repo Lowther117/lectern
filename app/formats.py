@@ -1351,7 +1351,7 @@ def _sample_xls(path):
 def _sample_msg(path):
     streams = [("__substg1.0_0037001F", "Hello subject".encode("utf-16-le")),
                ("__substg1.0_0C1A001F", "Sender Person".encode("utf-16-le")),
-               ("__substg1.0_0E04001F", "dan@example.org".encode("utf-16-le")),
+               ("__substg1.0_0E04001F", "sam@example.org".encode("utf-16-le")),
                ("__substg1.0_1000001F", "Body line one.\r\n\r\nBody line two.".encode("utf-16-le"))]
     _cfb_write(path, streams)
 
@@ -1456,7 +1456,7 @@ def selftest_checks(check, tmp):
     p = os.path.join(tmp, "t.msg")
     _sample_msg(p)
     d = lectern.load_document(p)
-    check("msg: subject, from, to, body", d.title == "Hello subject" and d.text == "From: Sender Person\nTo: dan@example.org\nSubject: Hello subject\nBody line one.\nBody line two.", repr(d.text))
+    check("msg: subject, from, to, body", d.title == "Hello subject" and d.text == "From: Sender Person\nTo: sam@example.org\nSubject: Hello subject\nBody line one.\nBody line two.", repr(d.text))
 
     p = os.path.join(tmp, "t.mobi")
     _sample_mobi(p)

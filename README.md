@@ -134,4 +134,9 @@ plain Python except PDFs (PyMuPDF).
 | `build_flags.py` | Build helper: PyInstaller flags for whichever optional packages installed |
 | `ensure_python.ps1` | Windows helper: find or install a real Python |
 
-Repos stay flat: the extension says which OS a file is for.
+There are no separate Windows and Mac folders: the extension already says
+which operating system a file is for.
+
+## Licence
+
+MIT No Attribution (MIT-0): do whatever you like with it - no credit needed, no warranty. See `LICENSE`.
