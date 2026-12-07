@@ -9,8 +9,8 @@ for PDFs, the box every word sits in on the page).
     doc.toc                         [(level, title, char offset)]
     doc.pages                       PDF only: Page objects with word boxes
 
-The reading itself (voices, highlighting, RSVP) is readaloud.py, shared
-with Hayloft. Settings live in lectern.json beside the app; anything you
+The reading itself (voices, highlighting, RSVP) is readaloud.py, a module
+shared between my apps. Settings live in lectern.json beside the app; anything you
 save goes to Downloads unless you pick another default folder.
 
     python lectern.py selftest [--no-gui]

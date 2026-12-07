@@ -40,7 +40,7 @@ to the .app.
    *Kokoro* - offline neural voices, the best sounding, British and American.
    `kokoro-onnx` (Python 3.10-3.13) plus ~140 MB of model files in
    `%LOCALAPPDATA%\ReadAloud\models` / `~/Library/Application
-   Support/ReadAloud/models`, shared with Hayloft; the build scripts fetch
+   Support/ReadAloud/models`, shared between my reading apps; the build scripts fetch
    them, and the Voice list offers the download if they are missing.
    *Online* - Microsoft's neural voices through `edge-tts`; needs the
    internet, gives exact word timing. *Fetch the full online voice list…*
@@ -129,7 +129,7 @@ plain Python except PDFs (PyMuPDF).
 | `formats.py` | The rest of the formats: a CFB/OLE reader for .doc .xls .ppt .msg, RTF, OpenDocument, .pptx/.xlsx, CSV, e-mail, subtitles, MOBI, FB2, magic-byte sniffing, LibreOffice fallback |
 | `lectern_gui.py` | The window: contents pane, text view, page view, find |
 | `lectern_app.py` | Entry point (`selftest` sub-mode, crash log) |
-| `readaloud.py` | Shared read-aloud module (identical copy in Hayloft): tokenizer, voice engines, word clock, highlighter, RSVP panel, control strip |
+| `readaloud.py` | Shared read-aloud module: tokenizer, voice engines, word clock, highlighter, RSVP panel, control strip |
 | `theme.py` | House theme (Phosphor / Dark / Light, Ctrl+D cycles) |
 | `build_flags.py` | Build helper: PyInstaller flags for whichever optional packages installed |
 | `ensure_python.ps1` | Windows helper: find or install a real Python |
