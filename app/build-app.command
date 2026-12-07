@@ -81,12 +81,16 @@ echo "[3/6] Installing PyInstaller, PyMuPDF (PDF pages) and the voices..."
 # Every package gets a floor (oldest tested) and a ceiling at the next major
 # version, so a new major is opted into after a test build rather than found
 # by a routine rebuild - PyMuPDF 2.0 broke two builds that way (Nov 2026).
-# PyMuPDF 2.0 pulls in pymupdf-layout (its own ONNX models and runtime bits),
-# which clashes with kokoro-onnx's onnxruntime when both are loaded - on
-# Windows it crashed PyInstaller's dependency scan outright. Lectern only
-# renders pages, so stay on the 1.26 line and clear any 2.0 left behind.
+# PyMuPDF 2 asks pip for a layout add-on (its own ONNX models and runtime
+# bits), which clashes with kokoro-onnx's onnxruntime when both are loaded -
+# on Windows it crashed PyInstaller's dependency scan outright. Lectern only
+# renders pages and reads their text, which needs none of it. So: clear what
+# an earlier build left behind, install pymupdf on its own (--no-deps), and
+# remove the layout models that ship inside the pymupdf folder (50 MB) so
+# --collect-all pymupdf cannot pick them up.
 "$VPY" -m pip uninstall -y pymupdf pymupdf-layout pymupdf4llm networkx >/dev/null 2>&1 || true
-"$VPY" -m pip install --only-binary :all: "pymupdf>=1.24,<2" || echo "      (PyMuPDF did not install - PDFs will not open; everything else works)"
+"$VPY" -m pip install --only-binary :all: --no-deps "pymupdf>=1.24,<3" || echo "      (PyMuPDF did not install - PDFs will not open; everything else works)"
+"$VPY" -c "import importlib.util as u, os, shutil; s = u.find_spec('pymupdf'); s and shutil.rmtree(os.path.join(os.path.dirname(s.origin), 'layout'), ignore_errors=True)"
 # Read aloud: miniaudio = sound output + MP3 decode; kokoro-onnx = offline neural
 # voices; edge-tts = Microsoft's online voices. Each is optional - the app
 # lists whatever installed, and the OS voices always work.
@@ -101,7 +105,7 @@ echo "      optional packages:"; "$VPY" build_flags.py --list | sed 's/^/       
 # library clash between them kills the interpreter outright rather than
 # raising, and inside PyInstaller that only surfaces as "Isolated subprocess
 # crashed" (which is how PyMuPDF 2.0 + kokoro-onnx failed on Windows).
-if ! "$VPY" -c "import importlib, importlib.util; [importlib.import_module(m) for m in ('fitz','kokoro_onnx','edge_tts','miniaudio') if importlib.util.find_spec(m)]"; then
+if ! "$VPY" -c "import importlib, importlib.util; [importlib.import_module(m) for m in ('pymupdf','kokoro_onnx','edge_tts','miniaudio') if importlib.util.find_spec(m)]"; then
     echo "PROBLEMS FOUND: the optional packages crash when loaded together (see above)."
     echo "Delete .venv-build-mac and run this again; if it persists, send the output."
     read -r -p "Press Enter to close." < /dev/tty; exit 1

@@ -37,15 +37,19 @@ echo [3/5] Installing PyInstaller, PyMuPDF (PDF pages) and the voices...
 rem Every package gets a floor (oldest tested) and a ceiling at the next major
 rem version, so a new major is opted into after a test build rather than found
 rem by a routine rebuild - PyMuPDF 2.0 broke two builds that way (Nov 2026).
-rem PyMuPDF 2.0 pulls in pymupdf-layout (its own ONNX models and runtime bits).
-rem Loaded in the same process as kokoro-onnx's onnxruntime it dies with an
-rem access violation - PyInstaller's dependency scan imports every package in
-rem one child process, so the build failed with "Isolated subprocess crashed
-rem while importing package 'kokoro_onnx'". Lectern only renders pages, so
-rem stay on the 1.26 line and clear any 2.0 left in the venv by an earlier
-rem build. onnxruntime itself stays - the voices need it.
+rem PyMuPDF 2 asks pip for a layout add-on (its own ONNX models and runtime
+rem bits). Loaded in the same process as kokoro-onnx's onnxruntime it dies
+rem with an access violation - PyInstaller's dependency scan imports every
+rem package in one child process, so the build failed with "Isolated
+rem subprocess crashed while importing package 'kokoro_onnx'". Lectern only
+rem renders pages and reads their text, which needs none of it. So: clear
+rem what an earlier build left in the venv, install pymupdf on its own
+rem (--no-deps), and remove the layout models that ship inside the pymupdf
+rem folder (50 MB) so --collect-all pymupdf cannot pick them up.
+rem onnxruntime itself stays - the voices need it.
 "%VPY%" -m pip uninstall -y pymupdf pymupdf-layout pymupdf4llm networkx >> "%LOG%" 2>&1
-"%VPY%" -m pip install --only-binary :all: "pymupdf>=1.24,<2" >> "%LOG%" 2>&1 || echo       (PyMuPDF did not install - PDFs will not open; everything else works)
+"%VPY%" -m pip install --only-binary :all: --no-deps "pymupdf>=1.24,<3" >> "%LOG%" 2>&1 || echo       (PyMuPDF did not install - PDFs will not open; everything else works)
+"%VPY%" -c "import importlib.util as u, os, shutil; s = u.find_spec('pymupdf'); s and shutil.rmtree(os.path.join(os.path.dirname(s.origin), 'layout'), ignore_errors=True)" >> "%LOG%" 2>&1
 rem Read aloud: miniaudio = sound output + MP3 decode; kokoro-onnx = offline neural
 rem voices (needs Python 3.10-3.13); edge-tts = Microsoft's online voices. All
 rem optional - the app lists whatever installed, and the Windows voices always work.
@@ -61,7 +65,7 @@ rem Load the optional packages together once, the way the finished exe will.
 rem A DLL clash between them kills the interpreter outright (exit code
 rem -1073741819 / 0xC0000005) rather than raising, and inside PyInstaller
 rem that only surfaces as "Isolated subprocess crashed".
-"%VPY%" -c "import importlib, importlib.util; [importlib.import_module(m) for m in ('fitz','kokoro_onnx','edge_tts','miniaudio') if importlib.util.find_spec(m)]" >> "%LOG%" 2>&1
+"%VPY%" -c "import importlib, importlib.util; [importlib.import_module(m) for m in ('pymupdf','kokoro_onnx','edge_tts','miniaudio') if importlib.util.find_spec(m)]" >> "%LOG%" 2>&1
 if errorlevel 1 (
     echo       ERROR: the optional packages crash when loaded together - see app\build-win-log.txt.
     echo       Delete .venv-build and run this again; if it persists, send the log.
