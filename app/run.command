@@ -53,5 +53,6 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$VENV/bin/python" -m pip install --only-binary :all: "miniaudio>=1.59,<2" || echo "(miniaudio did not install - read aloud uses afplay; online voices off)"
     "$VENV/bin/python" -m pip install --only-binary :all: "kokoro-onnx>=0.4,<1" || echo "(kokoro-onnx did not install - no offline neural voices)"
     "$VENV/bin/python" -m pip install --only-binary :all: "edge-tts>=7,<8" || echo "(edge-tts did not install - no online voices)"
+    "$VENV/bin/python" -m pip install --only-binary :all: "imageio-ffmpeg>=0.5.1,<1" || echo "(imageio-ffmpeg did not install - Save as audiobook needs an ffmpeg of your own)"
 fi
 exec "$VENV/bin/python" "$PWD/lectern_app.py" "$@"

@@ -26,6 +26,7 @@ OPTIONAL = [
     ("language_tags", "--collect-all language_tags"),
     ("joblib", "--collect-submodules joblib"),
     ("edge_tts", "--collect-all edge_tts"),
+    ("imageio_ffmpeg", "--collect-all imageio_ffmpeg"),   # the ffmpeg that writes audiobooks
     ("aiohttp", "--collect-submodules aiohttp"),
     ("certifi", "--collect-all certifi"),
     ("tabulate", "--hidden-import tabulate"),

@@ -63,6 +63,31 @@ to the .app.
 The status bar shows how many words are left and roughly how long they will
 take at the current speed.
 
+### Save as audiobook
+
+**File > Save as audiobook…** reads the whole document into one `.m4b` file,
+in the voice and at the speed the read bar is set to. The document's headings
+become the chapters, so Apple Books, VLC and audiobook players show a chapter
+list and remember where you stopped. A document with no headings is one
+chapter.
+
+It tells you the voice, the number of chapters and roughly how long the result
+will run before it starts. Every sentence has to be spoken, so a long book
+takes a while - with the offline Kokoro voices, somewhere around the length of
+the audio itself on a slow machine and several times faster on a quick one. A
+progress window shows how far it is and how long is left, and Cancel leaves
+nothing behind. You can carry on reading in the meantime. About 29 MB per hour
+of audio.
+
+A sentence the voice fails on is tried again a few times (the online voices
+drop the odd request); if it still fails the export stops and says where,
+rather than switching voice halfway through a book.
+
+The file is written by ffmpeg. The built app carries its own. From source,
+`run.bat` / `run.command` install it on a first run; if your `.venv-win` /
+`.venv-mac` is older than this version, delete that folder so it is made again,
+or have ffmpeg installed (Mac: `brew install ffmpeg`).
+
 ### Keys
 
 | Key | Does |
@@ -129,6 +154,7 @@ plain Python except PDFs (PyMuPDF).
 | `formats.py` | The rest of the formats: a CFB/OLE reader for .doc .xls .ppt .msg, RTF, OpenDocument, .pptx/.xlsx, CSV, e-mail, subtitles, MOBI, FB2, magic-byte sniffing, LibreOffice fallback |
 | `lectern_gui.py` | The window: contents pane, text view, page view, find |
 | `lectern_app.py` | Entry point (`selftest` sub-mode, crash log) |
+| `audiobook.py` | Save as audiobook: sentences through the chosen voice into ffmpeg, headings as chapters, self-test |
 | `readaloud.py` | Shared read-aloud module: tokenizer, voice engines, word clock, highlighter, RSVP panel, control strip |
 | `theme.py` | House theme (Phosphor / Dark / Light, Ctrl+D cycles) |
 | `build_flags.py` | Build helper: PyInstaller flags for whichever optional packages installed |

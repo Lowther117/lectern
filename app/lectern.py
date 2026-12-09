@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree as ET
 
 APP_NAME = "Lectern"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SETTINGS_FILE = "lectern.json"
 LOG_FILE = "lectern.log"
 SUPPORTED = (".pdf", ".docx", ".docm", ".dotx", ".doc", ".rtf", ".odt", ".fodt", ".epub", ".mobi", ".azw", ".azw3", ".fb2",
@@ -869,6 +869,10 @@ def selftest(with_gui=True):
         for k, (okk, why) in readaloud.selftest_checks(check).items():
             lines.append(f"  [info] voice engine {k}: {'available' if okk else 'not available - ' + why}")
 
+        # save as audiobook (a stand-in voice; real ffmpeg when there is one)
+        import audiobook
+        audiobook.selftest_checks(check)
+
         if with_gui:
             real_here = HERE
             globals()["HERE"] = tmp
@@ -907,6 +911,46 @@ def selftest(with_gui=True):
                     app.readbar.stop()
                     app.set_view("text")
                     check("gui: pdf text view", app.view == "text")
+                # File > Save as audiobook, end to end, with a stand-in voice and the dialogs answered
+                import audiobook
+                if audiobook.find_ffmpeg():
+                    import array
+                    from tkinter import filedialog, messagebox
+
+                    class _Tone(readaloud.Engine):
+                        id, label = "edge", "Test tone"
+
+                        @classmethod
+                        def available(cls):
+                            return True, ""
+
+                        def voices(self):
+                            return [("tone", "Tone")]
+
+                        def synth(self, words, text, voice, speed):
+                            return readaloud.Clip(array.array("h", [3000, -3000] * 2400).tobytes(), [])
+
+                    app.open_path(dp)
+                    root.update()
+                    out = os.path.join(tmp, "book.m4b")
+                    saved = (messagebox.askokcancel, messagebox.showerror, filedialog.asksaveasfilename)
+                    errors = []
+                    messagebox.askokcancel = lambda *a, **k: True
+                    messagebox.showerror = lambda *a, **k: errors.append(a)
+                    filedialog.asksaveasfilename = lambda *a, **k: out
+                    rd = app.readbar.reader
+                    rd.engines, rd.engine_order = {"edge": _Tone}, ("edge",)
+                    try:
+                        app.save_audiobook()
+                        end = time.time() + 60
+                        while app._book and time.time() < end:
+                            root.update()
+                            time.sleep(0.02)
+                    finally:
+                        messagebox.askokcancel, messagebox.showerror, filedialog.asksaveasfilename = saved
+                    check("gui: Save as audiobook writes the file and says so", not app._book and not errors
+                          and os.path.isfile(out) and os.path.getsize(out) > 1000
+                          and "chapter" in app.lbl_status.cget("text"), f"{errors} {app.lbl_status.cget('text')!r}")
                 app.destroy_for_test()
                 root.destroy()
                 check("gui: builds in all four themes", True)

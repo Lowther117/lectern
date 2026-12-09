@@ -7,6 +7,7 @@ Run from source:  python lectern_gui.py [file]
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -59,6 +60,7 @@ class App:
         self._sent_of_items = None
         self._after = []
         self._loading = False
+        self._book = None               # the audiobook being saved: {"win", "cancel", ...}
         self.palette = theme.apply(root, theme.from_settings(self.s))
         root.report_callback_exception = self._tk_error      # windowed builds have no stderr: log it instead
         root.title(core.APP_NAME)
@@ -125,6 +127,7 @@ class App:
         f.add_cascade(label="Open recent", menu=self.menu_recent)
         f.add_separator()
         f.add_command(label="Save as plain text…", command=self.save_text)
+        f.add_command(label="Save as audiobook…", command=self.save_audiobook)
         f.add_command(label="Default save folder…", command=self.choose_save_dir)
         f.add_command(label="Reset save folder to Downloads", command=self.reset_save_dir)
         f.add_separator()
@@ -487,6 +490,127 @@ class App:
                 fh.write(self.doc.text.replace("\n", "\n\n"))
             self.status(f"Saved {p}")
 
+    # ----------------------------------------------------------- audiobook
+    def save_audiobook(self):
+        """The whole document, read by the voice the read bar is set to, as one
+        .m4b with the headings as chapters. The work is audiobook.export() on a
+        thread of its own; this is the questions before it and the progress
+        window during it."""
+        import audiobook
+        if self._book:
+            try:
+                self._book["win"].lift()
+            except tk.TclError:
+                pass
+            return
+        if not (self.doc and self.rdoc and self.rdoc.words):
+            self.status("Open a document first")
+            return
+        if not audiobook.find_ffmpeg():
+            messagebox.showinfo("Save as audiobook", "ffmpeg was not found, and it is what writes the audiobook "
+                                "file.\n\nThe built app carries its own. From source, install ffmpeg (Mac: brew "
+                                "install ffmpeg), or delete the .venv-mac / .venv-win folder in app and start "
+                                "Lectern again so it is fetched.", parent=self.root)
+            return
+        reader = self.readbar.reader
+        eid, vid = reader.voice(fetch=False)
+        chapters = audiobook.chapter_plan(self.doc.toc, self.rdoc, self.doc.title)
+        length = audiobook.estimate_seconds(self.rdoc, reader.speed())
+        if not messagebox.askokcancel("Save as audiobook", (
+                f"{self.doc.title or os.path.basename(self.doc.path)}\n\n"
+                f"Voice: {reader.engines[eid].label} - {vid or 'default'}, speed {reader.speed():g}x "
+                "(change either on the read bar first)\n"
+                f"Chapters: {len(chapters):,}\n"
+                f"Length: about {audiobook.hms(length)}, {len(self.rdoc.words):,} words\n\n"
+                "Every sentence has to be spoken, so a long book takes a while - the progress window says "
+                "how long. You can carry on reading meanwhile."), parent=self.root):
+            return
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", self.doc.title or "").strip()[:120] or "audiobook"
+        p = filedialog.asksaveasfilename(parent=self.root, title="Save as audiobook", defaultextension=".m4b",
+                                         initialdir=core.default_save_dir(self.s), initialfile=name + ".m4b",
+                                         filetypes=[("Audiobook", "*.m4b"), ("AAC audio", "*.m4a")])
+        if not p:
+            return
+
+        c = self.palette
+        win = tk.Toplevel(self.root)
+        win.title("Saving audiobook")
+        win.configure(bg=c["bg"])
+        win.resizable(False, False)
+        win.transient(self.root)
+        box = ttk.Frame(win, padding=16)
+        box.pack(fill="both", expand=True)
+        ttk.Label(box, text=os.path.basename(p)).pack(anchor="w")
+        bar = ttk.Progressbar(box, length=420, maximum=max(1, len(self.rdoc.sentences)))
+        bar.pack(fill="x", pady=(10, 8))
+        note = ttk.Label(box, text="Getting the voice ready…", style="Dim.TLabel")
+        note.pack(anchor="w")
+        btn = ttk.Button(box, text="Cancel")
+        btn.pack(anchor="e", pady=(12, 0))
+        book = self._book = {"win": win, "cancel": False, "done": 0, "total": len(self.rdoc.sentences), "audio": 0.0,
+                             "result": None, "error": None, "started": time.time(), "path": p}
+
+        def ask_cancel():
+            book["cancel"] = True
+            note.configure(text="Stopping…")
+            btn.state(["disabled"])
+        btn.configure(command=ask_cancel)
+        win.protocol("WM_DELETE_WINDOW", ask_cancel)
+        rdoc, title = self.rdoc, self.doc.title or os.path.splitext(os.path.basename(self.doc.path))[0]
+
+        def work():
+            close = None
+            try:
+                synth, _label, _vid, _speed, close = audiobook.synth_with(reader)
+
+                def progress(done, total, audio):
+                    book["done"], book["audio"] = done, audio
+                book["result"] = audiobook.export(rdoc, chapters, p, synth, title=title, progress=progress,
+                                                  cancel=lambda: book["cancel"])
+            except audiobook.Cancelled:
+                book["error"] = ""
+            except audiobook.ExportError as e:
+                book["error"] = str(e)
+            except Exception as e:
+                import traceback
+                self.log("audiobook: " + traceback.format_exc())
+                book["error"] = f"{e} (details in lectern.log)"
+            finally:
+                if close:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+
+        def tick():
+            if self._book is not book:
+                return
+            if book["result"] is None and book["error"] is None:
+                done = book["done"]
+                bar.configure(value=done)
+                if done and not book["cancel"]:
+                    left = (time.time() - book["started"]) * (book["total"] - done) / done
+                    note.configure(text=f"Sentence {done:,} of {book['total']:,}  -  {audiobook.hms(book['audio'])} "
+                                        f"of audio so far  -  about {audiobook.hms(left)} left")
+                self._schedule(300, tick)
+                return
+            self._book = None
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+            if book["result"]:
+                secs, nch = book["result"]
+                self.status(f"Saved {p}  -  {audiobook.hms(secs)}, {nch:,} chapter{'s' if nch != 1 else ''}")
+            elif book["error"]:
+                self.status("Audiobook not saved")
+                messagebox.showerror("Save as audiobook", book["error"], parent=self.root)
+            else:
+                self.status("Audiobook cancelled - nothing was saved")
+
+        threading.Thread(target=work, name="audiobook", daemon=True).start()
+        self._schedule(300, tick)
+
     def choose_save_dir(self):
         d = filedialog.askdirectory(parent=self.root, title="Default save folder", initialdir=core.default_save_dir(self.s))
         if d:
@@ -748,6 +872,11 @@ class App:
             parent=self.root)
 
     def quit(self):
+        if self._book:
+            if not messagebox.askokcancel(core.APP_NAME, "An audiobook is still being saved. Quit and "
+                                          "abandon it?", parent=self.root):
+                return
+            self._book["cancel"] = True
         try:
             self.s["window"] = self.root.geometry()
             self._remember_position()

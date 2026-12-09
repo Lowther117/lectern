@@ -56,6 +56,7 @@ rem optional - the app lists whatever installed, and the Windows voices always w
 "%VPY%" -m pip install --only-binary :all: "miniaudio>=1.59,<2" >> "%LOG%" 2>&1 || echo       (miniaudio did not install - read aloud uses winsound instead; online voices off)
 "%VPY%" -m pip install --only-binary :all: "kokoro-onnx>=0.4,<1" >> "%LOG%" 2>&1 || echo       (kokoro-onnx did not install - no offline neural voices)
 "%VPY%" -m pip install --only-binary :all: "edge-tts>=7,<8" >> "%LOG%" 2>&1 || echo       (edge-tts did not install - no online voices)
+"%VPY%" -m pip install --only-binary :all: "imageio-ffmpeg>=0.5.1,<1" >> "%LOG%" 2>&1 || echo       (imageio-ffmpeg did not install - Save as audiobook will need ffmpeg on the computer)
 set "EXTRA="
 for /f "usebackq delims=" %%F in (`"%VPY%" build_flags.py`) do set "EXTRA=%%F"
 echo       optional packages:
@@ -80,7 +81,7 @@ echo       fetching the Kokoro voice files (about 140 MB, once, into %%LOCALAPPD
 echo [4/5] Building app\dist\%APP%.exe...
 if exist "dist\%APP%.exe" del /q "dist\%APP%.exe"
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP%" ^
-  --hidden-import lectern --hidden-import lectern_gui --hidden-import formats --hidden-import theme --hidden-import readaloud ^
+  --hidden-import lectern --hidden-import lectern_gui --hidden-import formats --hidden-import theme --hidden-import readaloud --hidden-import audiobook ^
   --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.font ^
   --hidden-import zipfile --hidden-import xml.etree.ElementTree --hidden-import html.parser %EXTRA% ^
   lectern_app.py >> "%LOG%" 2>&1 || goto :fail
