@@ -8,6 +8,7 @@ lectern-selftest.txt
 lectern-crash.log
 lectern.json
 lectern.log
+ocr-cache/
 __pycache__/
 *.pyc
 .DS_Store

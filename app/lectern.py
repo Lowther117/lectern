@@ -8,6 +8,9 @@ for PDFs, the box every word sits in on the page).
     doc.blocks                      [(start, end, style)] over doc.text
     doc.toc                         [(level, title, char offset)]
     doc.pages                       PDF only: Page objects with word boxes
+    doc.scan_pages                  PDF only: pages that are pictures of text
+                                    and have not been read yet (ocr_pdf reads
+                                    them; ocr.py is the engines)
 
 The reading itself (voices, highlighting, RSVP) is readaloud.py, a module
 shared between my apps. Settings live in lectern.json beside the app; anything you
@@ -24,6 +27,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import zipfile
@@ -31,7 +35,7 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree as ET
 
 APP_NAME = "Lectern"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SETTINGS_FILE = "lectern.json"
 LOG_FILE = "lectern.log"
 SUPPORTED = (".pdf", ".docx", ".docm", ".dotx", ".doc", ".rtf", ".odt", ".fodt", ".epub", ".mobi", ".azw", ".azw3", ".fb2",
@@ -215,7 +219,9 @@ class Document:
         self.blocks = []        # [(start, end, style)]
         self.toc = []           # [(level, title, char offset)]
         self.pages = []         # PDF only
-        self.notes = []         # things worth telling the user (no text layer...)
+        self.notes = []         # things worth telling the user
+        self.scan_pages = []    # PDF only: page numbers with no text layer, still to be read by OCR
+        self.ocr_pages = 0      # PDF only: pages whose words came from OCR
 
     # building
     @property
@@ -632,88 +638,211 @@ def _fitz():
         return fitz
 
 
+PDF_LOCK = threading.RLock()    # MuPDF is not thread-safe: opening, rendering and text extraction take turns
+OCR_DPI = 200                   # scanned pages are rendered at this for reading...
+OCR_MAX_SIDE = 3400             # ...but never bigger than this many pixels on the long side
+
+
+def ocr_cache_dir():
+    return os.path.join(HERE, "ocr-cache")
+
+
+def _page_has_ink(page):
+    """Is there anything on a page with no text layer? A picture counts at once;
+    otherwise a thumbnail says whether the page is one flat colour."""
+    try:
+        if page.get_images():
+            return True
+        return not page.get_pixmap(dpi=24, alpha=False).is_unicolor
+    except Exception:
+        return True
+
+
 def load_pdf(path):
+    """Pages with a text layer are read from it. Pages without one (scans) take
+    their words from what OCR read earlier, when that is in the cache; the rest
+    are listed in doc.scan_pages for ocr_pdf() to read."""
     if not have_pdf():
         raise RuntimeError("PyMuPDF is not installed, so PDFs cannot be opened (the run/build scripts install it)")
     fitz = _fitz()
     d = Document(path, "pdf")
-    pdf = fitz.open(path)
     try:
-        meta = pdf.metadata or {}
-        if (meta.get("title") or "").strip():
-            d.title = meta["title"].strip()
-        toc_pages = {}
+        import ocr
+        cached = ocr.cache_load(ocr_cache_dir(), path)
+    except Exception:
+        cached = {}
+    with PDF_LOCK:
+        pdf = fitz.open(path)
         try:
-            for lvl, title, pno in pdf.get_toc():
-                if pno >= 1:
-                    toc_pages.setdefault(pno - 1, []).append((lvl, title))
-        except Exception:
-            pass
-        empty_pages = 0
-        for pno in range(len(pdf)):
-            page = pdf[pno]
-            rect = page.rect
-            pg = Page(pno, rect.width, rect.height)
-            rot = page.rotation_matrix if getattr(page, "rotation", 0) else None
-            pg.start = len(d) + (1 if len(d) else 0)
-            for lvl, title in toc_pages.get(pno, []):
-                d.toc.append((lvl, title.strip()[:120], pg.start))
-            words = page.get_text("words")      # x0, y0, x1, y1, word, block, line, wordno
-            if not words:
-                empty_pages += 1
-            # group into blocks and lines, in reading order
-            words.sort(key=lambda w: (w[5], w[6], w[7]))
-            cur_block = None
-            cur_line = None
-            line_buf = []       # [(rects, token)] of the current paragraph (block)
-            para = []           # tokens of the current block
-            pending = []        # per-token rects for the block
+            meta = pdf.metadata or {}
+            if (meta.get("title") or "").strip():
+                d.title = meta["title"].strip()
+            toc_pages = {}
+            try:
+                for lvl, title, pno in pdf.get_toc():
+                    if pno >= 1:
+                        toc_pages.setdefault(pno - 1, []).append((lvl, title))
+            except Exception:
+                pass
+            for pno in range(len(pdf)):
+                page = pdf[pno]
+                rect = page.rect
+                pg = Page(pno, rect.width, rect.height)
+                rot = page.rotation_matrix if getattr(page, "rotation", 0) else None
+                pg.start = len(d) + (1 if len(d) else 0)
+                for lvl, title in toc_pages.get(pno, []):
+                    d.toc.append((lvl, title.strip()[:120], pg.start))
+                words = page.get_text("words")      # x0, y0, x1, y1, word, block, line, wordno
+                if not words:
+                    if pno in cached:
+                        # read by OCR before: same shape, boxes already as the page is shown
+                        rot = None
+                        d.ocr_pages += 1
+                        try:
+                            words = [(w[1], w[2], w[3], w[4], str(w[0]), bi, li, wi)
+                                     for bi, block in enumerate(cached[pno])
+                                     for li, line in enumerate(block) for wi, w in enumerate(line)]
+                        except Exception:
+                            words = []
+                    elif _page_has_ink(page):
+                        d.scan_pages.append(pno)
+                # group into blocks and lines, in reading order
+                words.sort(key=lambda w: (w[5], w[6], w[7]))
+                cur_block = None
+                cur_line = None
+                para = []           # tokens of the current block
+                pending = []        # per-token rects for the block
 
-            def flush_block():
-                if not para:
-                    return
-                start = d.add_block(" ".join(para), "p")
-                if start is None:
-                    return
-                # tie every token back to its char range inside the block
-                off = start
-                for tok, rects in zip(para, pending):
-                    pg.words.append((rects, off, off + len(tok)))
-                    off += len(tok) + 1
-                para.clear()
-                pending.clear()
+                def flush_block():
+                    if not para:
+                        return
+                    start = d.add_block(" ".join(para), "p")
+                    if start is None:
+                        return
+                    # tie every token back to its char range inside the block
+                    off = start
+                    for tok, rects in zip(para, pending):
+                        pg.words.append((rects, off, off + len(tok)))
+                        off += len(tok) + 1
+                    para.clear()
+                    pending.clear()
 
-            for x0, y0, x1, y1, w, b, ln, wn in words:
-                w = w.strip()
-                if not w:
-                    continue
-                new_line = (ln != cur_line) or (b != cur_block)
-                if rot is not None:           # word boxes come unrotated; the picture is rotated
-                    rr = fitz.Rect(x0, y0, x1, y1) * rot
-                    x0, y0, x1, y1 = rr.x0, rr.y0, rr.x1, rr.y1
-                r = (float(x0), float(y0), float(x1), float(y1))
-                if new_line and para and para[-1].endswith("-") and len(para[-1]) > 2 and w[:1].islower():
-                    # hyphenated across lines: "exam-" + "ple" -> "example", two boxes
-                    para[-1] = para[-1][:-1] + w
-                    pending[-1] = pending[-1] + [r]
+                for x0, y0, x1, y1, w, b, ln, wn in words:
+                    w = w.strip()
+                    if not w:
+                        continue
+                    new_line = (ln != cur_line) or (b != cur_block)
+                    if rot is not None:           # word boxes come unrotated; the picture is rotated
+                        rr = fitz.Rect(x0, y0, x1, y1) * rot
+                        x0, y0, x1, y1 = rr.x0, rr.y0, rr.x1, rr.y1
+                    r = (float(x0), float(y0), float(x1), float(y1))
+                    if new_line and para and para[-1].endswith("-") and len(para[-1]) > 2 and w[:1].islower():
+                        # hyphenated across lines: "exam-" + "ple" -> "example", two boxes
+                        para[-1] = para[-1][:-1] + w
+                        pending[-1] = pending[-1] + [r]
+                        cur_block, cur_line = b, ln
+                        continue
+                    if cur_block is not None and b != cur_block:
+                        flush_block()
                     cur_block, cur_line = b, ln
-                    continue
-                if cur_block is not None and b != cur_block:
-                    flush_block()
-                cur_block, cur_line = b, ln
-                para.append(w)
-                pending.append([r])
-            flush_block()
-            pg.end = len(d)
-            d.pages.append(pg)
-        if empty_pages and empty_pages == len(pdf):
-            d.notes.append("This PDF has no text layer (scanned pages). Run it through an OCR tool first "
-                           "(the OCR PDF Converter), then open the result.")
-        elif empty_pages:
-            d.notes.append(f"{empty_pages} of {len(pdf)} pages have no text layer and will be skipped when reading.")
-    finally:
-        pdf.close()
+                    para.append(w)
+                    pending.append([r])
+                flush_block()
+                pg.end = len(d)
+                d.pages.append(pg)
+        finally:
+            pdf.close()
     return d
+
+
+def ocr_pdf(path, pages, progress=None, cancel=None):
+    """Read scanned pages with this computer's OCR engine and keep what it finds
+    in the cache, where load_pdf() picks it up. Returns (pages read, pages that
+    could not be read, engine name). Meant for a thread of its own:
+    progress(done, total) and cancel() are called from it."""
+    import ocr
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+    eng = ocr.engine()
+    if not eng or not pages:
+        return 0, 0, eng[1] if eng else ""
+    name, at_once = eng[1], eng[3]
+    fitz = _fitz()
+    folder = ocr_cache_dir()
+    found, failed, since_save = {}, 0, 0
+    todo = list(pages)
+    total = len(todo)
+
+    def save():
+        merged = ocr.cache_load(folder, path)
+        merged.update(found)
+        ocr.cache_save(folder, path, merged)
+
+    def render(pdf, pno):
+        with PDF_LOCK:
+            page = pdf[pno]
+            long_side = max(page.rect.width, page.rect.height) or 1.0
+            scale = min(OCR_DPI / 72.0, OCR_MAX_SIDE / long_side)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+            return pix.tobytes("png"), scale
+
+    with PDF_LOCK:
+        pdf = fitz.open(path)
+    try:
+        with ThreadPoolExecutor(max_workers=at_once) as pool:
+            running = {}
+            while todo or running:
+                stop = bool(cancel and cancel())
+                while todo and len(running) < at_once and not stop:
+                    pno = todo.pop(0)
+                    try:
+                        png, scale = render(pdf, pno)
+                    except Exception:
+                        failed += 1
+                        continue
+                    running[pool.submit(ocr.read_png, png)] = (pno, scale)
+                if not running:
+                    break
+                done, _ = wait(list(running), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    pno, scale = running.pop(fut)
+                    try:
+                        blocks = fut.result()
+                    except Exception:
+                        blocks = None
+                    if blocks is None:
+                        failed += 1
+                    else:
+                        found[pno] = ocr.to_points(blocks, scale)
+                        since_save += 1
+                    if progress:
+                        progress(len(found) + failed, total)
+                if since_save >= 25:        # a long book survives a crash or a power cut
+                    save()
+                    since_save = 0
+                if stop and not running:
+                    break
+    finally:
+        with PDF_LOCK:
+            pdf.close()
+        if found:
+            save()
+    return len(found), failed, name
+
+
+def scan_notes(doc):
+    """What to tell the user about scanned pages that still have no words."""
+    left = len(getattr(doc, "scan_pages", ()) or ())
+    if not left:
+        return []
+    import ocr
+    every = left == len(doc.pages)
+    what = ("This PDF has no text layer (scanned pages)" if every
+            else f"{left:,} of {len(doc.pages):,} pages have no text layer (scanned)")
+    if not ocr.engine():
+        return [f"{what}, and no OCR engine was found on this computer to read "
+                f"{'it' if every else 'them'}.\n\n{ocr.missing_hint()}"]
+    return [f"{what} and {'was' if every else 'were'} not read. Open the file again to read "
+            f"{'it' if every else 'them'}."]
 
 
 def render_pdf_page(path, pno, zoom, cache=None):
@@ -722,15 +851,16 @@ def render_pdf_page(path, pno, zoom, cache=None):
     key = (path, pno, round(zoom, 3))
     if cache is not None and key in cache:
         return cache[key]
-    pdf = fitz.open(path)
-    try:
-        page = pdf[pno]
-        mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, alpha=False)
-        data = pix.tobytes("ppm")
-        out = (data, pix.width, pix.height)
-    finally:
-        pdf.close()
+    with PDF_LOCK:
+        pdf = fitz.open(path)
+        try:
+            page = pdf[pno]
+            mat = fitz.Matrix(zoom, zoom)
+            pix = page.get_pixmap(matrix=mat, alpha=False)
+            data = pix.tobytes("ppm")
+            out = (data, pix.width, pix.height)
+        finally:
+            pdf.close()
     if cache is not None:
         if len(cache) > 12:
             cache.pop(next(iter(cache)))
@@ -857,6 +987,80 @@ def selftest(with_gui=True):
             check("pdf: word box lookup both ways", pg.number == 0 and len(rects) == 1 and pg.word_at((rects[0][0] + rects[0][2]) / 2, (rects[0][1] + rects[0][3]) / 2) == off, str(rects))
             data, w, h = render_pdf_page(pp, 0, 1.0, {})
             check("pdf: page renders to PPM", data.startswith(b"P6") and w > 500 and h > 700, f"{w}x{h}")
+
+            # scanned pages: page one again as a picture only, a page of real text, a blank page
+            import ocr
+            ocr.selftest_checks(check)
+            true_words = {d.text[a:b]: r[0] for r, a, b in d.pages[0].words if len(r) == 1}
+            sp = os.path.join(tmp, "scan.pdf")
+            src = fitz.open(pp)
+            png = src[0].get_pixmap(dpi=150, alpha=False).tobytes("png")
+            src.close()
+            pdf = fitz.open()
+            page = pdf.new_page()
+            page.insert_image(page.rect, stream=png)
+            pdf.new_page().insert_text((72, 100), "Typed page here.", fontsize=14)
+            pdf.new_page()
+            pdf.save(sp)
+            pdf.close()
+            real_here, real_engines = HERE, list(ocr.ENGINES)
+            globals()["HERE"] = tmp            # the OCR cache goes beside the settings
+            try:
+                d = load_pdf(sp)
+                check("scan: picture page found, typed and blank pages left alone",
+                      d.scan_pages == [0] and "Typed page here." in d.text and d.ocr_pages == 0, str(d.scan_pages))
+                check("scan: unread pages are reported", len(scan_notes(d)) == 1 and not scan_notes(load_pdf(pp)))
+                eng = ocr.engine()
+                if eng:
+                    # the real engine of this computer, on a clean page it must get right
+                    n_read, n_failed, _ = ocr_pdf(sp, d.scan_pages)
+                    d2 = load_pdf(sp)
+                    want = ["Hello", "wonderful", "world", "Second", "sentence", "here."]
+                    got = [w for w in want if w in d2.text.split()]
+                    check(f"scan: {eng[1]} reads the page", n_read == 1 and not n_failed and len(got) >= 5
+                          and not d2.scan_pages and d2.ocr_pages == 1, f"{n_read} {n_failed} {d2.text[:200]!r}")
+                    hits = 0
+                    for word in got:
+                        off = d2.text.index(word)
+                        rr = d2.pages[0].rects_for(off, off + len(word))
+                        tx0, ty0, tx1, ty1 = true_words[word]
+                        if rr and tx0 - 8 <= (rr[0][0] + rr[0][2]) / 2 <= tx1 + 8 and ty0 - 8 <= (rr[0][1] + rr[0][3]) / 2 <= ty1 + 8:
+                            hits += 1
+                    check(f"scan: {eng[1]} puts each word's box on the word", got and hits >= len(got) - 1,
+                          f"{hits} of {len(got)}")
+                    shutil.rmtree(ocr_cache_dir(), ignore_errors=True)
+                else:
+                    lines.append("  [info] no OCR engine on this computer - scanned PDFs get a warning instead")
+                # the plumbing, with a stand-in engine that needs nothing installed
+                calls = []
+
+                def stand_in(png_bytes):
+                    calls.append(len(png_bytes))
+                    return [[[("Scanned", 150, 200, 300, 240), ("exam-", 320, 200, 420, 240)],
+                             [("ple", 150, 250, 210, 290), ("text.", 230, 250, 330, 290)]],
+                            [[("Second", 150, 400, 290, 440), ("block.", 310, 400, 430, 440)]]]
+                ocr.ENGINES[:] = [("test", "Stand-in", lambda: True, stand_in, 2)]
+                seen = []
+                res = ocr_pdf(sp, [0], progress=lambda a, b: seen.append((a, b)))
+                d3 = load_pdf(sp)
+                check("scan: words, paragraphs and the hyphen join come through OCR",
+                      res == (1, 0, "Stand-in") and seen == [(1, 1)] and d3.text == "Scanned example text.\nSecond block.\nTyped page here."
+                      and d3.ocr_pages == 1 and not d3.scan_pages and not scan_notes(d3), repr((res, seen, d3.text)))
+                off = d3.text.index("Scanned")
+                rr = d3.pages[0].rects_for(off, off + 7)
+                k = 72 / OCR_DPI
+                check("scan: boxes scaled from the picture to the page", len(rr) == 1 and abs(rr[0][0] - 150 * k) < 0.2
+                      and abs(rr[0][3] - 240 * k) < 0.2 and d3.pages[0].word_at(200 * k, 220 * k) == off, str(rr))
+                load_pdf(sp)
+                check("scan: read once, then from the cache", len(calls) == 1 and ocr_pdf(sp, d3.scan_pages)[0] == 0, str(calls))
+                shutil.rmtree(ocr_cache_dir(), ignore_errors=True)
+                check("scan: cancel reads nothing more", ocr_pdf(sp, [0], cancel=lambda: True)[0] == 0 and load_pdf(sp).scan_pages == [0])
+                ocr.ENGINES[:] = []
+                check("scan: no engine - says so, opens anyway", ocr_pdf(sp, [0]) == (0, 0, "")
+                      and "no OCR engine" in scan_notes(load_pdf(sp))[0])
+            finally:
+                ocr.ENGINES[:] = real_engines
+                globals()["HERE"] = real_here
         else:
             lines.append("  [info] PyMuPDF not installed - PDF checks skipped")
 
@@ -911,6 +1115,32 @@ def selftest(with_gui=True):
                     app.readbar.stop()
                     app.set_view("text")
                     check("gui: pdf text view", app.view == "text")
+                    # a scanned PDF: read on opening (stand-in engine), progress window, then the words
+                    import ocr
+                    from tkinter import messagebox as _mb
+                    real_engines, real_warn, warned = list(ocr.ENGINES), _mb.showwarning, []
+                    ocr.ENGINES[:] = [("test", "Stand-in", lambda: True,
+                                       lambda png_bytes: [[[("Scanned", 150, 200, 300, 240), ("words", 320, 200, 420, 240)]]], 1)]
+                    _mb.showwarning = lambda *a, **k: warned.append(a)
+                    core_here = lectern_gui.core.HERE       # run from source, the window has its own copy of this module
+                    lectern_gui.core.HERE = tmp
+                    try:
+                        app.open_path(sp)
+                        started = app._scan is not None
+                        end = time.time() + 30
+                        while app._scan and time.time() < end:
+                            root.update()
+                            time.sleep(0.02)
+                        check("gui: scanned pdf is read on opening and shown with its words",
+                              started and not app._scan and not warned and app.doc.path == sp and app.doc.text.startswith("Scanned words")
+                              and "read with Stand-in" in app.lbl_status.cget("text"),
+                              f"{started} {warned} {app.lbl_status.cget('text')!r}")
+                        app.open_path(sp)
+                        check("gui: second opening needs no OCR", app._scan is None and app.doc.ocr_pages == 1)
+                    finally:
+                        ocr.ENGINES[:] = real_engines
+                        _mb.showwarning = real_warn
+                        lectern_gui.core.HERE = core_here
                 # File > Save as audiobook, end to end, with a stand-in voice and the dialogs answered
                 import audiobook
                 if audiobook.find_ffmpeg():

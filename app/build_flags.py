@@ -32,6 +32,9 @@ OPTIONAL = [
     ("tabulate", "--hidden-import tabulate"),
     ("curl_cffi", "--collect-all curl_cffi"),
     ("pymupdf", "--collect-all pymupdf --hidden-import fitz"),
+    # OCR for scanned PDFs: Apple's Vision through pyobjc (Mac), the Windows engine through winrt
+    ("Vision", "--hidden-import objc --hidden-import Foundation --hidden-import Quartz --hidden-import Vision"),
+    ("winrt", "--collect-submodules winrt"),
 ]
 
 

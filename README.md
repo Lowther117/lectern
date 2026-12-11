@@ -8,7 +8,8 @@ web page, Markdown or text file and Lectern reads it out loud with
 each word lit up as it is spoken, flashes it one word at a time (RSVP -
 Rapid Serial Visual Presentation) at whatever words-per-minute you like, or
 does both at once from the same clock. For PDFs it works on the page itself,
-outlining the spoken word where it sits. Python 3.9+ with Tk; PyMuPDF and
+outlining the spoken word where it sits, and a scanned PDF is read by OCR
+when you open it. Python 3.9+ with Tk; PyMuPDF and
 the voice packages are installed by the scripts.
 
 ## Which file do I use?
@@ -88,6 +89,31 @@ The file is written by ffmpeg. The built app carries its own. From source,
 `.venv-mac` is older than this version, delete that folder so it is made again,
 or have ffmpeg installed (Mac: `brew install ffmpeg`).
 
+### Scanned PDFs
+
+A PDF that is only pictures of pages (a scan, a photographed book) has no text
+to read. Lectern notices when you open one and reads the pages itself, with
+the OCR that is already on the computer: Apple's Vision on a Mac, the engine
+built into Windows 10 / 11 on Windows, or Tesseract if you have installed it.
+Nothing is sent anywhere.
+
+A progress window shows the page it is on and how long is left. After that
+the document behaves like any other PDF: read aloud, the word outlined on the
+page, RSVP, find, save as text or audiobook. Only pages without a text layer
+are read, so a PDF that mixes typed and scanned pages keeps its typed text as
+it is.
+
+What was read is kept in an `ocr-cache` folder beside the settings (the last
+40 documents), so a scanned book is read once and opens straight away after
+that. Cancel keeps the pages already done; open the file again to carry on.
+Expect about a second a page, so a long book takes a few minutes the first
+time.
+
+OCR makes mistakes on poor scans, handwriting and small print, and it reads a
+two-column page in whatever order the engine decides. Windows needs a display
+language with OCR support installed (most are). If no engine is found the
+PDF still opens as pages and a message says what is missing.
+
 ### Keys
 
 | Key | Does |
@@ -125,7 +151,7 @@ plain Python except PDFs (PyMuPDF).
 
 | Kind | How |
 |---|---|
-| `.pdf` | PyMuPDF: text in reading order with every word's box; hyphenated line breaks re-joined; outline -> Contents; rotated pages handled. A scanned PDF with no text layer gets a warning (run it through the OCR PDF Converter first). |
+| `.pdf` | PyMuPDF: text in reading order with every word's box; hyphenated line breaks re-joined; outline -> Contents; rotated pages handled. Pages with no text layer (scans) are read by OCR on opening - see Scanned PDFs. |
 | `.docx` `.docm` `.dotx` `.dotm` | The document XML directly: paragraphs, heading styles -> Contents, lists, tables (one row per line), tracked insertions kept and deletions dropped, content controls. |
 | `.doc` (Word 97-2003) | The binary format through its piece table: text, tables, field results (not field codes), Word 6/95 fallback. |
 | `.rtf` | Own parser: text, `\'hh` and `\uN` escapes, tables, with font/colour/style tables and pictures skipped. |
@@ -154,6 +180,7 @@ plain Python except PDFs (PyMuPDF).
 | `formats.py` | The rest of the formats: a CFB/OLE reader for .doc .xls .ppt .msg, RTF, OpenDocument, .pptx/.xlsx, CSV, e-mail, subtitles, MOBI, FB2, magic-byte sniffing, LibreOffice fallback |
 | `lectern_gui.py` | The window: contents pane, text view, page view, find |
 | `lectern_app.py` | Entry point (`selftest` sub-mode, crash log) |
+| `ocr.py` | Scanned PDFs: the OCR engines (Apple Vision, Windows OCR, Tesseract), word boxes, the cache, self-test |
 | `audiobook.py` | Save as audiobook: sentences through the chosen voice into ffmpeg, headings as chapters, self-test |
 | `readaloud.py` | Shared read-aloud module: tokenizer, voice engines, word clock, highlighter, RSVP panel, control strip |
 | `theme.py` | House theme (Phosphor / Dark / Light, Ctrl+D cycles) |

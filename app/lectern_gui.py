@@ -61,6 +61,7 @@ class App:
         self._after = []
         self._loading = False
         self._book = None               # the audiobook being saved: {"win", "cancel", ...}
+        self._scan = None               # the scanned PDF being read by OCR: {"win", "cancel", ...}
         self.palette = theme.apply(root, theme.from_settings(self.s))
         root.report_callback_exception = self._tk_error      # windowed builds have no stderr: log it instead
         root.title(core.APP_NAME)
@@ -379,6 +380,12 @@ class App:
     def open_path(self, path, resume=True):
         if self._loading:
             return
+        if self._scan:                  # one document at a time: the scan being read comes first
+            try:
+                self._scan["win"].lift()
+            except tk.TclError:
+                pass
+            return
         path = os.path.abspath(path)
         if not os.path.isfile(path):
             messagebox.showerror(core.APP_NAME, f"Not found:\n{path}", parent=self.root)
@@ -397,6 +404,14 @@ class App:
             self.log(f"open failed: {path}: {e!r}")
             return
         self._loading = False
+        if doc.scan_pages:
+            import ocr
+            if ocr.engine():
+                self._read_scan(doc, path, resume)
+                return
+        self._opened(doc, path, resume)
+
+    def _opened(self, doc, path, resume=True, ocr_note=""):
         self._install(doc)
         rec = core.recent_entry(self.s, path)
         word = int(rec.get("word") or 0) if (rec and resume) else 0
@@ -407,9 +422,87 @@ class App:
             self.readbar.set_cursor(word, restart=False)
             self.status(f"Back where you were - word {word + 1:,} of {len(self.rdoc.words):,}")
         else:
-            self.status(f"{len(self.rdoc.words):,} words" if self.rdoc else "")
-        for note in doc.notes:
+            self.status((f"{len(self.rdoc.words):,} words" if self.rdoc else "") + ocr_note)
+        for note in doc.notes + core.scan_notes(doc):
             messagebox.showwarning(core.APP_NAME, note, parent=self.root)
+
+    def _read_scan(self, doc, path, resume):
+        """A PDF with pages that are pictures of text: read them with the
+        computer's own OCR (core.ocr_pdf on a thread), showing how far it has
+        got, then open the document with the words in place. What was read is
+        kept, so this happens once per document; Cancel keeps the pages done."""
+        import ocr
+        pages = list(doc.scan_pages)
+        engine_name = ocr.engine()[1]
+        c = self.palette
+        win = tk.Toplevel(self.root)
+        win.title("Reading scanned pages")
+        win.configure(bg=c["bg"])
+        win.resizable(False, False)
+        win.transient(self.root)
+        box = ttk.Frame(win, padding=16)
+        box.pack(fill="both", expand=True)
+        ttk.Label(box, text=os.path.basename(path)).pack(anchor="w")
+        bar = ttk.Progressbar(box, length=420, maximum=max(1, len(pages)))
+        bar.pack(fill="x", pady=(10, 8))
+        note = ttk.Label(box, style="Dim.TLabel", text=f"{len(pages):,} scanned page{'s' if len(pages) != 1 else ''} "
+                         f"with no text layer - reading with {engine_name}…")
+        note.pack(anchor="w")
+        btn = ttk.Button(box, text="Cancel")
+        btn.pack(anchor="e", pady=(12, 0))
+        scan = self._scan = {"win": win, "cancel": False, "done": 0, "result": None, "error": None,
+                             "started": time.time()}
+        self.status(f"Reading scanned pages of {os.path.basename(path)}…")
+
+        def ask_cancel():
+            scan["cancel"] = True
+            note.configure(text="Stopping - keeping the pages already read…")
+            btn.state(["disabled"])
+        btn.configure(command=ask_cancel)
+        win.protocol("WM_DELETE_WINDOW", ask_cancel)
+
+        def work():
+            try:
+                def progress(done, total):
+                    scan["done"] = done
+                scan["result"] = core.ocr_pdf(path, pages, progress=progress, cancel=lambda: scan["cancel"])
+            except Exception as e:
+                import traceback
+                self.log("ocr: " + traceback.format_exc())
+                scan["error"] = str(e) or type(e).__name__
+
+        def tick():
+            if self._scan is not scan:
+                return
+            if scan["result"] is None and scan["error"] is None:
+                done = scan["done"]
+                bar.configure(value=done)
+                if done and not scan["cancel"]:
+                    left = (time.time() - scan["started"]) * (len(pages) - done) / done
+                    mins = int(left // 60)
+                    note.configure(text=f"Page {done:,} of {len(pages):,} read with {engine_name}  -  about "
+                                        + (f"{mins} min" if mins else f"{int(left) + 1} s") + " left")
+                self._schedule(200, tick)
+                return
+            self._scan = None
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+            read, failed, _name = scan["result"] or (0, 0, "")
+            final = doc
+            if read:
+                try:
+                    final = core.load_pdf(path)         # the words are in the cache now
+                except Exception as e:
+                    self.log(f"reopen after ocr failed: {path}: {e!r}")
+            said = f"  -  {read:,} scanned page{'s' if read != 1 else ''} read with {engine_name}" if read else ""
+            self._opened(final, path, resume, said)
+            if scan["error"] or failed:
+                self.log(f"ocr: {path}: {failed} page(s) not read; {scan['error'] or ''}")
+
+        threading.Thread(target=work, name="ocr", daemon=True).start()
+        self._schedule(200, tick)
 
     def _install(self, doc):
         self.doc = doc
@@ -868,7 +961,8 @@ class App:
             "PageUp / PageDown turn the page (page view) or scroll\n\n"
             "Click any word to start there, or jump there while it is reading.\n"
             "Audio off = silent speed-reading on the WPM clock; Audio on = the voice is the clock.\n"
-            "Page view (PDF) outlines the spoken word on the page itself; Text view reflows everything."),
+            "Page view (PDF) outlines the spoken word on the page itself; Text view reflows everything.\n"
+            "A scanned PDF (pictures of pages, no text) is read by the computer's own OCR when you open it, once."),
             parent=self.root)
 
     def quit(self):
@@ -877,6 +971,8 @@ class App:
                                           "abandon it?", parent=self.root):
                 return
             self._book["cancel"] = True
+        if self._scan:
+            self._scan["cancel"] = True     # pages already read are kept
         try:
             self.s["window"] = self.root.geometry()
             self._remember_position()

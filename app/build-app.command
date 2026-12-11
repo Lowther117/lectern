@@ -98,6 +98,8 @@ echo "[3/6] Installing PyInstaller, PyMuPDF (PDF pages) and the voices..."
 "$VPY" -m pip install --only-binary :all: "kokoro-onnx>=0.4,<1" || echo "      (kokoro-onnx did not install - no offline neural voices)"
 "$VPY" -m pip install --only-binary :all: "edge-tts>=7,<8" || echo "      (edge-tts did not install - no online voices)"
 "$VPY" -m pip install --only-binary :all: "imageio-ffmpeg>=0.5.1,<1" || echo "      (imageio-ffmpeg did not install - Save as audiobook will need ffmpeg on the computer)"
+# Scanned PDFs: Apple's own OCR (Vision), reached through pyobjc. Optional - without it a scan gets a warning.
+"$VPY" -m pip install --only-binary :all: "pyobjc-framework-Vision>=10.0,<14" || echo "      (pyobjc Vision did not install - scanned PDFs will not be read unless Tesseract is installed)"
 "$VPY" -m pip install --only-binary :all: "pyinstaller>=6.11,<7" || {
     echo "PROBLEMS FOUND: PyInstaller install failed (see $LOG)"; read -r -p "Press Enter to close." < /dev/tty; exit 1; }
 EXTRA="$("$VPY" build_flags.py)"
@@ -120,7 +122,7 @@ fi
 echo "[4/6] Building app/dist/$APP.app..."
 rm -rf "dist/$APP.app" "dist/$APP"
 "$VPY" -m PyInstaller --noconfirm --clean --windowed --name "$APP" \
-    --hidden-import lectern --hidden-import lectern_gui --hidden-import formats --hidden-import theme --hidden-import readaloud --hidden-import audiobook \
+    --hidden-import lectern --hidden-import lectern_gui --hidden-import formats --hidden-import theme --hidden-import readaloud --hidden-import audiobook --hidden-import ocr \
     --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.font \
     --hidden-import zipfile --hidden-import xml.etree.ElementTree --hidden-import html.parser $EXTRA \
     --osx-bundle-identifier uk.lowther.lectern \

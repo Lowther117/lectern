@@ -25,5 +25,14 @@ if not defined PY (
 "%VENV%\Scripts\python.exe" -m pip install --only-binary :all: "imageio-ffmpeg>=0.5.1,<1" || echo (imageio-ffmpeg did not install - Save as audiobook needs an ffmpeg of your own)
 
 :run
+rem Scanned PDFs are read with the OCR built into Windows (winrt packages).
+rem Fetched once into a venv made before Lectern could do this; tried once only.
+if exist "%VENV%\.ocr-tried" goto :start
+"%VENV%\Scripts\python.exe" -c "import winrt.windows.media.ocr" >nul 2>&1 && goto :start
+echo Fetching Windows OCR support for scanned PDFs (once)...
+"%VENV%\Scripts\python.exe" -m pip install --only-binary :all: "winrt-runtime>=3.1,<5" winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Globalization winrt-Windows.Graphics.Imaging winrt-Windows.Media.Ocr winrt-Windows.Storage.Streams || echo (Windows OCR support did not install - scanned PDFs will not be read unless Tesseract is installed)
+echo tried> "%VENV%\.ocr-tried"
+
+:start
 start "" "%VENV%\Scripts\pythonw.exe" "%~dp0lectern_app.py" %*
 exit /b 0

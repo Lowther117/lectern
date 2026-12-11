@@ -55,4 +55,11 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$VENV/bin/python" -m pip install --only-binary :all: "edge-tts>=7,<8" || echo "(edge-tts did not install - no online voices)"
     "$VENV/bin/python" -m pip install --only-binary :all: "imageio-ffmpeg>=0.5.1,<1" || echo "(imageio-ffmpeg did not install - Save as audiobook needs an ffmpeg of your own)"
 fi
+# Scanned PDFs are read with Apple's own OCR (Vision, through pyobjc). Fetched
+# once into a venv made before Lectern could do this; tried once only.
+if [ ! -f "$VENV/.ocr-tried" ] && ! "$VENV/bin/python" -c "import Vision" >/dev/null 2>&1; then
+    echo "Fetching Apple Vision support for scanned PDFs (once)..."
+    "$VENV/bin/python" -m pip install --only-binary :all: "pyobjc-framework-Vision>=10.0,<14" || echo "(pyobjc Vision did not install - scanned PDFs will not be read unless Tesseract is installed)"
+    touch "$VENV/.ocr-tried"
+fi
 exec "$VENV/bin/python" "$PWD/lectern_app.py" "$@"
