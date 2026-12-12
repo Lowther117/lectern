@@ -1212,7 +1212,9 @@ def soffice_convert(path, to="docx"):
     out = tempfile.mkdtemp(prefix="lectern-conv-")
     try:
         subprocess.run([exe, "--headless", "--norestore", "--convert-to", to, "--outdir", out, path],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
+                       # no console window on Windows (PATH can find soffice.com, a console program)
+                       **({"creationflags": 0x08000000} if os.name == "nt" else {}))
     except Exception:
         return None
     for n in os.listdir(out):
