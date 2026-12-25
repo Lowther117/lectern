@@ -184,6 +184,7 @@ plain Python except PDFs (PyMuPDF).
 | `audiobook.py` | Save as audiobook: sentences through the chosen voice into ffmpeg, headings as chapters, self-test |
 | `readaloud.py` | Shared read-aloud module: tokenizer, voice engines, word clock, highlighter, RSVP panel, control strip |
 | `theme.py` | House theme (Phosphor / Dark / Light, Ctrl+D cycles) |
+| `scrolling.py` | Two-finger trackpad and mouse-wheel scrolling for whatever is under the pointer (shared with my other apps) |
 | `build_flags.py` | Build helper: PyInstaller flags for whichever optional packages installed |
 | `ensure_python.ps1` | Windows helper: find or install a real Python |
 

@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import lectern as core
 import readaloud
+import scrolling
 import theme
 
 
@@ -63,6 +64,7 @@ class App:
         self._book = None               # the audiobook being saved: {"win", "cancel", ...}
         self._scan = None               # the scanned PDF being read by OCR: {"win", "cancel", ...}
         self.palette = theme.apply(root, theme.from_settings(self.s))
+        scrolling.install(root)     # two fingers / wheel scroll whatever is under the pointer
         root.report_callback_exception = self._tk_error      # windowed builds have no stderr: log it instead
         root.title(core.APP_NAME)
         try:
@@ -271,7 +273,6 @@ class App:
         self.cv_sb.pack(side="left", fill="y")
         self.canvas.bind("<ButtonRelease-1>", self._page_clicked)
         self.canvas.bind("<Configure>", self._canvas_resized)
-        self._bind_wheel(self.canvas)
         self.text_frame.pack(fill="both", expand=True)
         self.btn_view.state(["disabled"])
 
@@ -286,14 +287,6 @@ class App:
         for w in (self.root, self.text, self.canvas):
             w.bind("<Prior>", lambda e: self._page_key(-1))
             w.bind("<Next>", lambda e: self._page_key(1))
-
-    def _bind_wheel(self, w):
-        def wheel(e):
-            d = -1 if (e.delta > 0 or getattr(e, "num", 0) == 4) else 1
-            w.yview_scroll(d * (3 if sys.platform != "darwin" else 1), "units")
-        w.bind("<MouseWheel>", wheel)
-        w.bind("<Button-4>", wheel)
-        w.bind("<Button-5>", wheel)
 
     def _fonts(self):
         from tkinter import font as tkfont
